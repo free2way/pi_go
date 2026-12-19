@@ -11,6 +11,7 @@ import { sleep } from "./provider-retry.js";
 import type { ReviewResult } from "./review-protocol.js";
 import { convergenceStop } from "./review-convergence.js";
 import { PiInputTransportError } from "./pi-cli-input.js";
+import { UnknownAssigneeError } from "./orchestrator.js";
 import { blockingFindings, deferredFindings, deferredMessage, isDeferral, resolveReviewScope, shouldAcceptRound } from "./review-scope.js";
 import { SandboxUnavailableError } from "./sandbox.js";
 import { mergeFindings, repeatedSevereFindings, severeRepeatThreshold, unresolvedFeedback } from "./review-findings.js";
@@ -571,7 +572,7 @@ export async function executeJob(input: JobInput, controller: AbortController, a
     // AT-REL-006/007: classified provider and storage failures are parked for a
     // human (bounded retries already happened above); only unclassified errors
     // mark the run permanently failed.
-    const parked = sandboxUnavailable ? false : Boolean(inputTransport) || followup || recovering || (kind !== undefined && kind !== "unknown");
+    const parked = sandboxUnavailable ? false : error instanceof UnknownAssigneeError || Boolean(inputTransport) || followup || recovering || (kind !== undefined && kind !== "unknown");
     const state: RunState = cancelled ? "cancelled" : parked ? "needs_human" : "failed";
     const type = cancelled
       ? "run.cancelled"

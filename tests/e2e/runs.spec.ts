@@ -75,8 +75,8 @@ test.describe("run creation and run detail", () => {
     await page.getByRole("button", { name: /新建任务/ }).click();
     await page.getByRole("button", { name: "真实开发" }).click();
 
-    const developerModel = page.getByLabel("开发模型");
-    const reviewerModel = page.getByLabel("审核模型");
+    const developerModel = page.getByTestId("legacy-run-role-model").getByLabel("开发模型", { exact: true });
+    const reviewerModel = page.getByTestId("legacy-run-role-model").getByLabel("审核模型", { exact: true });
     await expect(developerModel).toBeVisible();
     await expect(reviewerModel).toBeVisible();
     await expect(developerModel.locator("option")).not.toHaveCount(0);

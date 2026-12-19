@@ -223,6 +223,7 @@ export interface Run {
   checkPassed?: boolean;
   /** GAP-01: idempotency key supplied at creation time. */
   idempotencyKey?: string;
+  requestFingerprint?: string;
   /** GAP-01: pinned base commit for reproducible diffs (AT-GIT-001). */
   baseSha?: string;
   /** GAP-01: acceptance criteria captured with the task. */

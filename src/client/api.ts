@@ -263,7 +263,7 @@ export const api = {
     request<Run>(`/api/runs/${id}/reopen`, { method: "POST", body: JSON.stringify(body) }),
   batchRuns: (body: { action: "continue" | "accept" | "cleanup"; runIds: string[]; note?: string; acknowledgeOpenFindings?: boolean; deleteRunDirectory?: boolean }) =>
     request<BatchSummary>("/api/runs/batch", { method: "POST", body: JSON.stringify(body) }),
-  createRun: (body: { title: string; task: string; repository?: string; workspaceId?: string; teamId?: string; mode: "demo" | "real"; checks?: string[]; acceptanceCriteria?: string; developerModel?: ModelSelection; reviewerModel?: ModelSelection }, options: { locale?: Locale } = {}) =>
+  createRun: (body: { title: string; task: string; repository?: string; workspaceId?: string; teamId?: string; idempotencyKey?: string; mode: "demo" | "real"; checks?: string[]; acceptanceCriteria?: string; developerModel?: ModelSelection; reviewerModel?: ModelSelection }, options: { locale?: Locale } = {}) =>
     request<Run>("/api/runs", { method: "POST", body: JSON.stringify(body), headers: localeHeaders(options.locale) }),
   agentProfiles: () => request<{ profiles: AgentProfile[] }>("/api/agent-profiles"),
   createAgentProfile: (body: { name: string; role: AgentProfileRole; provider: string; model: string }) =>

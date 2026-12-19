@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Run, RunArtifact, RunEvent } from "../shared/types.js";
 import { mergeHumanNotes } from "./run-notes.js";
 import { serverDiagnosticMessage } from "./server-diagnostics.js";
+import { assertSameRunRequest } from "./run-request.js";
 
 interface DatabaseShape {
   runs: Run[];
@@ -64,6 +65,7 @@ export interface RunStoreLike {
   readRunPage?(owner: string | string[], filter: RunSearchFilter, page: RunPageRequest): Promise<RunPage>;
   findRunByKey?(owner: string | string[], key: string): Promise<Run | undefined>;
   createRun(run: Run, event: Omit<RunEvent, "seq">): Promise<Run>;
+  admitRun?(run: Run, event: Omit<RunEvent, "seq">): Promise<import("./run-admission-store.js").RunAdmissionResult>;
   updateRun(id: string, patch: Partial<Run>): Promise<Run>;
   /**
    * B1: guarded compare-and-swap. The authoritative run is read (and, on the
@@ -120,6 +122,7 @@ export class RunStore implements RunStoreLike {
   private listeners = new Map<string, Set<EventListener>>();
   private deliveryIds = new Map<string, Map<string, number>>();
   private writeQueue: Promise<void> = Promise.resolve();
+  private admissionQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly filePath: string) {}
 
@@ -149,6 +152,19 @@ export class RunStore implements RunStoreLike {
     this.projectArtifact(run);
     await this.appendEvent(event);
     return run;
+  }
+
+  admitRun(run: Run, event: Omit<RunEvent, "seq">) {
+    const attempt = this.admissionQueue.catch(() => undefined).then(async () => {
+      const existing = run.idempotencyKey && this.listRuns(run.ownerId).find(r => r.idempotencyKey === run.idempotencyKey);
+      if (existing) {
+        assertSameRunRequest(existing, run.requestFingerprint ?? "", run.storyId);
+        return { run: existing, created: false };
+      }
+      return { run: await this.createRun(run, event), created: true };
+    });
+    this.admissionQueue = attempt;
+    return attempt;
   }
 
   async updateRun(id: string, patch: Partial<Run>) {

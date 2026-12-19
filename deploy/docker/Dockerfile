@@ -5,7 +5,7 @@ ARG NPM_VERSION=12.2.3
 ARG UNDICI_VERSION=8.12.2
 ARG CURL_VERSION=8.23.0-r0
 ARG EXPAT_VERSION=2.10.0-r0
-ARG OPENSSL_VERSION=3.5.9-r1
+ARG OPENSSL_VERSION=3.5.10-r0
 
 COPY deploy/docker/patch-runtime-npm.mjs /tmp/patch-runtime-npm.mjs
 

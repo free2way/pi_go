@@ -17,12 +17,14 @@ const complete = () => report([
   spec("tests/e2e/i18n.spec.ts", "locale selector"),
   spec("tests/e2e/i18n.spec.ts", "locale persistence"),
   spec("tests/e2e/teams.spec.ts", "ordered team persistence"),
+  spec("tests/e2e/run-admission.spec.ts", "Team outage"),
+  spec("tests/e2e/run-admission.spec.ts", "stale selection"),
 ]);
 
 test("browser smoke passes only when every expected scenario executes cleanly", () => {
   const verdict = evaluateBrowserSmoke(complete());
   assert.equal(verdict.ok, true);
-  assert.deepEqual(verdict.counts, { total: 5, passed: 5, failed: 0, flaky: 0, skipped: 0 });
+  assert.deepEqual(verdict.counts, { total: 7, passed: 7, failed: 0, flaky: 0, skipped: 0 });
 });
 
 test("browser smoke rejects an all-skipped report even when Playwright exits zero", () => {
@@ -34,7 +36,7 @@ test("browser smoke rejects an all-skipped report even when Playwright exits zer
   }
   const verdict = evaluateBrowserSmoke(input);
   assert.equal(verdict.ok, false);
-  assert.match(verdict.failures.join(" | "), /5 scenario\(s\) skipped/);
+  assert.match(verdict.failures.join(" | "), /7 scenario\(s\) skipped/);
 });
 
 test("browser smoke rejects missing files, flaky tests and a non-zero process exit", () => {
@@ -45,5 +47,5 @@ test("browser smoke rejects missing files, flaky tests and a non-zero process ex
   assert.equal(verdict.ok, false);
   assert.match(verdict.failures.join(" | "), /Playwright exited 1/);
   assert.match(verdict.failures.join(" | "), /flaky/);
-  assert.deepEqual(verdict.missing.map((item) => item.file), ["i18n.spec.ts", "teams.spec.ts"]);
+  assert.deepEqual(verdict.missing.map((item) => item.file), ["i18n.spec.ts", "teams.spec.ts", "run-admission.spec.ts"]);
 });

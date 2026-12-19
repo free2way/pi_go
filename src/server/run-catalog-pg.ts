@@ -49,17 +49,7 @@ export class RunCatalog {
     if (filter.query) {
       args.push(filter.query.toLowerCase());
       const value = `$${args.length}`;
-      const doc = "CAST(document_json AS jsonb)";
-      const notes = `${doc} -> 'humanNotes'`;
-      conditions.push(`(
-        strpos(lower(${doc} ->> 'title'), ${value}) > 0
-        OR strpos(lower(${doc} ->> 'task'), ${value}) > 0
-        OR EXISTS (
-          SELECT 1 FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(${notes}) = 'array' THEN ${notes} ELSE '[]'::jsonb END
-          ) AS n(note) WHERE strpos(lower(n.note ->> 'note'), ${value}) > 0
-        )
-      )`);
+      conditions.push(`strpos(search_text, ${value}) > 0`);
     }
     return { args, where: conditions.join(" AND ") };
   }
@@ -98,7 +88,7 @@ export class RunCatalog {
   async findByKey(owner: string | string[], key: string) {
     const result = await this.db.query(
       `SELECT ${RUN_COLUMNS} FROM runs
-       WHERE owner_id = ANY($1) AND CAST(document_json AS jsonb) ->> 'idempotencyKey' = $2
+       WHERE owner_id = ANY($1) AND request_key = $2
        ORDER BY ${ORDER} LIMIT 1`,
       [Array.isArray(owner) ? owner : [owner], key],
     );

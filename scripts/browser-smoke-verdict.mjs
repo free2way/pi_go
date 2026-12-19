@@ -17,6 +17,7 @@ export const REQUIRED_BROWSER_SMOKE = Object.freeze([
   { file: "auth.spec.ts", minimum: 2 },
   { file: "i18n.spec.ts", minimum: 2 },
   { file: "teams.spec.ts", minimum: 1 },
+  { file: "run-admission.spec.ts", minimum: 2 },
 ]);
 
 function matchesFile(actual, expected) {

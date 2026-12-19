@@ -1,5 +1,5 @@
 import { AlertTriangle, Code2, LoaderCircle, Play, ShieldCheck, Sparkles, Users, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { localizeError } from "../../shared/i18n";
 import { useT } from "../i18n";
 import type { AgentTeam, ConfigStatus, ModelCatalogResponse, Run, RunMode, Workspace } from "../../shared/types";
@@ -33,17 +33,34 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
   const [templates, setTemplates] = useState<ModelTemplate[]>([]);
   const [teams, setTeams] = useState<AgentTeam[]>([]);
   const [teamId, setTeamId] = useState("");
+  const [teamSelectionRequired, setTeamSelectionRequired] = useState(false);
+  const selectedTeamId = useRef("");
+  const submission = useRef<{ intent: string; key: string } | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open || !config?.realRunsAvailable) return;
     void api.templates().then((result) => setTemplates(result.templates)).catch(() => undefined);
-    void Promise.all([api.workspaces(), api.models(), api.agentTeams()]).then(([workspaceResult, modelResult, teamResult]) => {
+    let disposed = false;
+    void api.agentTeams().then((result) => {
+      if (disposed) return;
+      setTeams(result.teams);
+      if (selectedTeamId.current && !result.teams.some(team => team.id === selectedTeamId.current)) {
+        selectedTeamId.current = "";
+        setTeamId("");
+        setTeamSelectionRequired(true);
+      }
+    }).catch(() => {
+      if (disposed) return;
+      setTeams([]);
+      if (selectedTeamId.current) { selectedTeamId.current = ""; setTeamId(""); setTeamSelectionRequired(true); }
+    });
+    void Promise.all([api.workspaces(), api.models()]).then(([workspaceResult, modelResult]) => {
+      if (disposed) return;
       const active = workspaceResult.workspaces.filter((item) => item.status === "active");
       setWorkspaces(active);
       setModels(modelResult);
-      setTeams(teamResult.teams);
       const preferred = active.find((item) => !item.git?.dirty) ?? active[0];
       if (preferred) {
         setWorkspaceId(preferred.id);
@@ -58,6 +75,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
       setDeveloperModelId(pick(modelResult.defaultDeveloper, "developer"));
       setReviewerModelId(pick(modelResult.defaultReviewer, "reviewer"));
     }).catch((cause) => setError(localizeError(locale, cause as { code?: string; message?: string })));
+    return () => { disposed = true; };
   }, [open, config?.realRunsAvailable, locale]);
 
   if (!open) return null;
@@ -80,12 +98,13 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
   };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submitting || teamSelectionRequired) return;
     setSubmitting(true);
     setError("");
     try {
       const developer = models?.models.find((entry) => entry.id === developerModelId);
       const reviewer = models?.models.find((entry) => entry.id === reviewerModelId);
-      const run = await api.createRun({
+      const body = {
         title,
         task,
         acceptanceCriteria: acceptanceCriteria.trim() || undefined,
@@ -99,7 +118,11 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
               reviewerModel: !teamId && reviewer ? { provider: reviewer.provider, model: reviewer.model } : undefined,
             }
           : { repository, checks: [] }),
-      }, { locale });
+      };
+      const intent = JSON.stringify(body);
+      if (submission.current?.intent !== intent) submission.current = { intent, key: crypto.randomUUID() };
+      const run = await api.createRun({ ...body, idempotencyKey: submission.current.key }, { locale });
+      submission.current = undefined;
       onCreated(run);
       onClose();
     } catch (cause) {
@@ -139,7 +162,8 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
                   </option>
                 ))}
               </select></label>
-              <label>{t("createRun.team")}<select value={teamId} onChange={(event) => setTeamId(event.target.value)}>
+              <label>{t("createRun.team")}<select value={teamSelectionRequired ? "__missing__" : teamId} onChange={(event) => { setTeamId(event.target.value); selectedTeamId.current = event.target.value; setTeamSelectionRequired(false); }}>
+                {teamSelectionRequired && <option value="__missing__" disabled>{locale === "en" ? "Team unavailable: choose again" : "原团队不可用，请重新选择"}</option>}
                 <option value="">{t("createRun.teamLegacy")}</option>
                 {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
               </select></label>
@@ -235,7 +259,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
         {error && <div className="form-error">{error}</div>}
         <div className="modal-actions">
           <button type="button" className="button secondary" onClick={onClose}>{t("common.cancel")}</button>
-          <button type="submit" className="button primary" disabled={submitting || (mode === "real" && (!workspaceId || selectedDirty || (!teamId && (!developerUsable || !reviewerUsable))))}>
+          <button type="submit" className="button primary" disabled={submitting || teamSelectionRequired || (mode === "real" && (!workspaceId || selectedDirty || (!teamId && (!developerUsable || !reviewerUsable))))}>
             {submitting ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />}{t(mode === "real" ? "createRun.submitReal" : "createRun.submitDemo")}
           </button>
         </div>

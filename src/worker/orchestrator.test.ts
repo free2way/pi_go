@@ -113,12 +113,12 @@ describe("development orchestrator", () => {
     expect(() => parseDevelopmentPlan(JSON.stringify({
       complexity: "small",
       tasks: [{ id: "api", title: "API", assignee: "foreign-profile" }],
-    }), 4, ["profile-api"])).toThrow(/unknown assignee/);
+    }), 4, ["profile-api"])).toThrow(/assignee outside/);
 
     expect(() => parseDevelopmentPlan(JSON.stringify({
       complexity: "small",
       tasks: [{ id: "legacy", title: "Legacy", assignee: "profile-api" }],
-    }), 4)).toThrow(/unknown assignee/);
+    }), 4)).toThrow(/assignee outside/);
   });
 
   it("routes a single assigned task through the assignee execution path", () => {

@@ -1,6 +1,10 @@
 import type { DevelopmentPlan, SubAgentTask, WorkloadSize } from "../shared/types.js";
 
 const complexityValues = new Set<WorkloadSize>(["small", "medium", "large"]);
+export class UnknownAssigneeError extends Error {
+  readonly code = "UNKNOWN_ASSIGNEE";
+  constructor() { super("Planner selected an assignee outside the admitted Team"); }
+}
 
 function cleanJson(text: string) {
   return text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
@@ -38,7 +42,7 @@ export function parseDevelopmentPlan(text: string, maxSubagents: number, allowed
     const item = raw as Record<string, unknown>;
     const assignee = typeof item.assignee === "string" && item.assignee.trim() ? item.assignee.trim() : undefined;
     if (assignee && !allowed.has(assignee)) {
-      throw new Error(`Planner returned unknown assignee "${assignee}"`);
+      throw new UnknownAssigneeError();
     }
     return {
       id: normalizeId(item.id, index),

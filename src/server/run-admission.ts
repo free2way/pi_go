@@ -19,6 +19,7 @@ import type { WebJobQueue } from "./web-job-queue.js";
 import type { WorkspaceAgileRoutes } from "./workspace-agile-routes.js";
 import { AgentTeamError } from "./agent-teams.js";
 import { snapshotTeamAgents, TeamRunError } from "./team-run.js";
+import { assertSameRunRequest, runRequestFingerprint, RunRequestConflict } from "./run-request.js";
 
 export function createRunAdmission(
   services: WebServices,
@@ -54,6 +55,15 @@ export function createRunAdmission(
     extra: RealRunExtra = {},
   ): Promise<RealRunResult> {
     const user = auth.user(request);
+    const fingerprint = runRequestFingerprint(input, extra);
+    if (input.idempotencyKey) {
+      const existing = await findRunByKey(store, ownerKeysFor(request), input.idempotencyKey);
+      if (existing) {
+        try { assertSameRunRequest(existing, fingerprint, extra.storyId); }
+        catch { return { ok: false, status: 409, body: { code: "IDEMPOTENCY_CONFLICT", error: "Request key does not match the original request" } }; }
+        return { ok: true, created: false, run: existing };
+      }
+    }
     // WS-008: real runs may only target the user's own registered, healthy workspaces.
     // B4: a read grant may start a run against a shared workspace, so the
     // preflight refresh is allowed for read access too (the general refresh route
@@ -129,10 +139,6 @@ export function createRunAdmission(
     }
     // GAP-01 / AT-RUN-010: an idempotency key returns the existing run instead of
     // creating a duplicate.
-    if (input.idempotencyKey) {
-      const existing = await findRunByKey(store, ownerKeysFor(request), input.idempotencyKey);
-      if (existing) return { ok: true, created: false, run: existing };
-    }
     const run = baseRealRun({
       ...input,
       repository: workspace.rootPath,
@@ -141,6 +147,7 @@ export function createRunAdmission(
       reviewerModel: { provider: reviewerEntry.provider, model: reviewerEntry.model },
     }, user.id);
     if (agents) run.agents = agents;
+    run.requestFingerprint = fingerprint;
     const credentialResolution = resolveRunCredentials(run, (provider) => vault.get(vaultKeyFor(request), provider));
     if (!credentialResolution.ok) {
       return {
@@ -169,9 +176,21 @@ export function createRunAdmission(
     // requester's language. Additive — omitted reads as Chinese.
     run.locale = requestLocale(request);
     if (extra.maxParallel !== undefined) run.maxParallel = extra.maxParallel;
-    await store.createRun(run, { runId: run.id, round: 1, source: "system", type: "run.created", message: "真实任务已创建，正在交给隔离 Pi Worker", at: new Date().toISOString() });
+    const event = { runId: run.id, round: 1, source: "system" as const, type: "run.created", message: "真实任务已创建，正在交给隔离 Pi Worker", at: new Date().toISOString() };
+    let admitted;
     try {
-      await dispatchJob(run, input.checks, {}, credentials);
+      admitted = store.admitRun ? await store.admitRun(run, event) : { run: await store.createRun(run, event), created: true };
+    } catch (error) {
+      clearModelCredentials(credentials);
+      if (error instanceof RunRequestConflict) return { ok: false, status: 409, body: { code: error.code, error: error.message } };
+      throw error;
+    }
+    if (!admitted.created) {
+      clearModelCredentials(credentials);
+      return { ok: true, created: false, run: admitted.run };
+    }
+    try {
+      await dispatchJob(run, input.checks, {}, credentials, admitted.jobId);
       for (const role of Object.keys(credentials) as AgentProfileRole[]) credentials[role] = "";
       return { ok: true, created: true, run };
     } catch (error) {
@@ -198,11 +217,19 @@ export function createRunAdmission(
       }
       if (!demoMode) return reply.code(403).send({ error: "Demo mode is disabled" });
       const run = baseDemoRun(parsed.data, user.id);
+      run.idempotencyKey = parsed.data.idempotencyKey;
+      run.requestFingerprint = runRequestFingerprint(parsed.data);
       // 运行时文案语言 (docs/24-i18n.md §9): demo runs record the requester's locale too.
       run.locale = requestLocale(request);
-      await store.createRun(run, { runId: run.id, round: 1, source: "system", type: "run.created", message: "演示任务已创建；所有 Agent 活动均为可视化演示数据", at: new Date().toISOString() });
-      void runDemo(store, run.id);
-      return reply.code(201).send(run);
+      const event = { runId: run.id, round: 1, source: "system" as const, type: "run.created", message: "演示任务已创建；所有 Agent 活动均为可视化演示数据", at: new Date().toISOString() };
+      try {
+        const admitted = store.admitRun ? await store.admitRun(run, event) : { run: await store.createRun(run, event), created: true };
+        if (admitted.created) void runDemo(store, run.id);
+        return reply.code(admitted.created ? 201 : 200).send(admitted.run);
+      } catch (error) {
+        if (error instanceof RunRequestConflict) return reply.code(409).send({ code: error.code, error: error.message });
+        throw error;
+      }
     });
 
     app.post<{ Params: { id: string } }>("/api/runs/:id/cancel", async (request, reply) => {

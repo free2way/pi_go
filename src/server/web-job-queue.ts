@@ -39,11 +39,12 @@ export function createWebJobQueue(services: WebServices) {
     checks: string[],
     payload: Record<string, unknown>,
     credentials: ModelCredentials,
+    preparedJobId?: string,
   ) {
     if (!jobQueue) throw new Error("Job queue unavailable (PostgreSQL store required)");
-    const jobId = newId("job");
+    const jobId = preparedJobId ?? newId("job");
     const kind = "run";
-    await jobQueue.createJob({ id: jobId, runId: run.id, kind, payload: { ...payload, checks } });
+    if (!preparedJobId) await jobQueue.createJob({ id: jobId, runId: run.id, kind, payload: { ...payload, checks } });
     await store.appendEvent({
       runId: run.id, round: run.round, source: "system", type: "run.queued",
       message: "任务已进入持久队列，等待 Worker 按顺序领取", at: new Date().toISOString(),

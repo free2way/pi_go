@@ -18,7 +18,7 @@ import path from "node:path";
 import type { AgentProfileRole, DevelopmentPlan, Run, SubAgentTask } from "../shared/types.js";
 import { assignSubAgentCodenames } from "../shared/codenames.js";
 import { CheckpointTracker, stages } from "./checkpoints.js";
-import { conflictFreeBatches, executionWaves, fallbackPlan, parseDevelopmentPlan, shouldOrchestrateSubAgents } from "./orchestrator.js";
+import { conflictFreeBatches, executionWaves, fallbackPlan, parseDevelopmentPlan, shouldOrchestrateSubAgents, UnknownAssigneeError } from "./orchestrator.js";
 import { addUsage, type UsageTotals, toRunUsage } from "./pi-events.js";
 import { BudgetExceededError, type RunBudgetContext } from "./run-budget.js";
 import { runHardenedGit } from "./git-hardening.js";
@@ -86,7 +86,7 @@ async function planDevelopment(run: Run, worktree: string, credentials: JobInput
       availableAssignees.map((agent) => agent.id),
     );
   } catch (error) {
-    if (error instanceof BudgetExceededError || error instanceof PiInputTransportError) throw error;
+    if (error instanceof BudgetExceededError || error instanceof PiInputTransportError || error instanceof UnknownAssigneeError) throw error;
     const safeMessage = diagnosticMessage(error, Object.values(credentials));
     await postUpdate(run.id, { event: { round: run.round, source: "system", type: "planner.fallback", message: `任务拆分失败，安全回退到单 Agent：${safeMessage}` } });
     return fallbackPlan(run.task);

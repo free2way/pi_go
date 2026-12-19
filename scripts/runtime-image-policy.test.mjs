@@ -49,7 +49,7 @@ test("runtime replaces affected Pi HTTP code and pins patched schema validation"
 test("every published runtime installs the official OpenSSL security backport", () => {
   for (const file of ["deploy/docker/Dockerfile", "deploy/docker/Dockerfile.web", "deploy/executor/Dockerfile"]) {
     const dockerfile = read(file);
-    assert.match(dockerfile, /^ARG OPENSSL_VERSION=3\.5\.9-r1$/mu);
+    assert.match(dockerfile, /^ARG OPENSSL_VERSION=3\.5\.10-r0$/mu);
     assert.match(dockerfile, /"libcrypto3@(?:curlfix|opensslfix)=\$\{OPENSSL_VERSION\}"/u);
     assert.match(dockerfile, /"libssl3@(?:curlfix|opensslfix)=\$\{OPENSSL_VERSION\}"/u);
   }

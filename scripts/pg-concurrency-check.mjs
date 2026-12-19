@@ -91,6 +91,7 @@ const runId = `run_pgcheck_${randomBytes(8).toString("hex")}`;
 const ownerId = `owner_pgcheck_${randomBytes(8).toString("hex")}`;
 const deliveryId = `del_pgcheck_${randomBytes(8).toString("hex")}`;
 const staleDeliveryId = `del_pgcheck_stale_${randomBytes(8).toString("hex")}`;
+const admissionIds = [];
 
 const results = [];
 function assert(name, condition, detail = "") {
@@ -142,6 +143,10 @@ async function readRow() {
 }
 
 async function cleanup() {
+  await pool.query("DELETE FROM jobs WHERE run_id = ANY($1)", [admissionIds]).catch(() => undefined);
+  await pool.query("DELETE FROM run_events WHERE run_id = ANY($1)", [admissionIds]).catch(() => undefined);
+  await pool.query("DELETE FROM run_requests WHERE owner_id = $1", [ownerId]).catch(() => undefined);
+  await pool.query("DELETE FROM runs WHERE id = ANY($1)", [admissionIds]).catch(() => undefined);
   const tables = [
     "run_events",
     "run_deliveries",
@@ -198,6 +203,30 @@ try {
   );
   const storeA = new PostgresRunStore(db);
   const storeB = new PostgresRunStore(db);
+
+  // Competing Web caches must share one durable request, Run and initial job.
+  for (let round = 0; round < 20; round += 1) {
+    const key = `admission-${round}`;
+    const requests = Array.from({ length: 8 }, (_, index) => ({
+      ...makeRun("queued", 0), id: `${runId}_admit_${round}_${index}`,
+      idempotencyKey: key, requestFingerprint: `fingerprint-${round}`,
+    }));
+    admissionIds.push(...requests.map(r => r.id));
+    const responses = await Promise.all(requests.map((run, index) => (index % 2 ? storeA : storeB).admitRun(run, {
+      runId: run.id, round: 1, source: "system", type: "run.created", message: "admission fixture", at: now(),
+    })));
+    const ids = new Set(responses.map(r => r.run.id));
+    const winner = responses[0].run.id;
+    const jobs = (await pool.query("SELECT id FROM jobs WHERE run_id = $1", [winner])).rows;
+    assert(`admission round ${round + 1}: eight clients commit one Run/job`,
+      ids.size === 1 && responses.filter(r => r.created).length === 1 && jobs.length === 1);
+    let rejected = false;
+    try {
+      const changed = { ...requests[0], id: `${runId}_changed_${round}`, requestFingerprint: "different" };
+      await storeB.admitRun(changed, { runId: changed.id, round: 1, source: "system", type: "run.created", message: "conflict fixture", at: now() });
+    } catch (error) { rejected = error.code === "IDEMPOTENCY_CONFLICT"; }
+    assert(`admission round ${round + 1}: changed request refuses same key`, rejected);
+  }
 
   // A fresh run starts in `reviewing` so `reviewing -> cancelled` is legal for A
   // and `cancelled -> reviewing` is an illegal transition for B's stale patch.

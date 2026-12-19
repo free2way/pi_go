@@ -4,6 +4,8 @@ import { findingFingerprint } from "../shared/finding-fingerprint.js";
 import type { RunPageRequest } from "../shared/run-pagination.js";
 import { RunCache, runCacheCapacity } from "./run-cache.js";
 import { RunCatalog } from "./run-catalog-pg.js";
+import { admitPgRun } from "./run-admission-store.js";
+import { projectRunCatalog } from "./run-projection.js";
 import type { RunSearchFilter } from "./run-search.js";
 import type { Db } from "./db.js";
 import {
@@ -81,8 +83,6 @@ export class RunConflictError extends Error {
   }
 }
 
-export type EventListenerAlias = EventListener;
-
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -158,6 +158,10 @@ export class PostgresRunStore implements RunStoreLike {
     this.cache.set(snapshot.id, snapshot);
     await this.appendEvent(event);
     return this.cache.get(run.id) ?? snapshot;
+  }
+
+  admitRun(run: Run, event: Omit<RunEvent, "seq">) {
+    return admitPgRun(this.db, run, event, tx => new PostgresRunStore(tx).createRun(run, event));
   }
 
   /**
@@ -370,11 +374,7 @@ export class PostgresRunStore implements RunStoreLike {
     return lastSeq === candidate.lastSeq ? candidate : { ...candidate, lastSeq };
   }
 
-  /**
-   * Appends one event with a monotonic per-run sequence. When `deliveryId` was
-   * already recorded the stored event is returned unchanged, so a duplicate
-   * internal delivery cannot double count state, usage or events (AT-REL-004).
-   */
+  /** Monotonic event sequence with deduplicated internal deliveries (AT-REL-004). */
   async appendEvent(event: Omit<RunEvent, "seq">, options: AppendEventOptions = {}) {
     if (options.deliveryId) {
       const existing = (await this.db.query(
@@ -708,6 +708,7 @@ export class PostgresRunStore implements RunStoreLike {
 
   /** Rewrites normalized metadata projections for one run inside a transaction. */
   private async project(tx: Db, run: Run) {
+    await projectRunCatalog(tx, run);
     await tx.query("DELETE FROM run_agents WHERE run_id = $1", [run.id]);
     for (const task of run.plan?.tasks ?? []) {
       await tx.query(
