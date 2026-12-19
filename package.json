@@ -21,6 +21,7 @@
     "test:jev:live": "vitest run --config vitest.live.config.ts",
     "test:decision:perf": "vitest run --config vitest.perf.config.ts",
     "report:sessions": "node scripts/session-reuse-report.mjs",
+    "report:delivery": "node scripts/delivery-efficiency-report.mjs",
     "report:at-coverage": "node scripts/report-at-coverage.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
     "test:config": "node scripts/compose-config-coverage.mjs",
