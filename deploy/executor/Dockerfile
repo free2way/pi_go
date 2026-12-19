@@ -1,6 +1,6 @@
 ARG GO_VERSION=1.26.12
 
-FROM golang:${GO_VERSION}-alpine3.23 AS docker-cli-build
+FROM golang:${GO_VERSION}-alpine3.24 AS docker-cli-build
 
 ARG DOCKER_CLI_COMMIT=f415da838bed6a0e12ca6cb86ba198fdac6beb9c
 RUN apk add --no-cache bash git

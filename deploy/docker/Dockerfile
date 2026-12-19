@@ -9,6 +9,8 @@ ARG OPENSSL_VERSION=3.5.10-r0
 
 COPY deploy/docker/patch-runtime-npm.mjs /tmp/patch-runtime-npm.mjs
 COPY deploy/docker/patch-runtime-deps.mjs /tmp/patch-runtime-deps.mjs
+COPY deploy/docker/npm-tar-compat.cjs deploy/docker/npm-untar.cjs /tmp/
+COPY deploy/docker/verify-runtime-npm.mjs /tmp/verify-runtime-npm.mjs
 
 # Pi pins an affected HTTP client. Replace the actual package code, not its
 # version metadata; keep Pi's CLI/protocol version stable until upstream fixes it.
@@ -32,6 +34,7 @@ RUN apk upgrade --no-cache \
     && node /tmp/patch-runtime-npm.mjs /usr/local/lib/node_modules/npm \
     && node /tmp/patch-runtime-deps.mjs /usr/local/lib/node_modules \
     && rm /tmp/patch-runtime-deps.mjs \
+    && rm /tmp/npm-tar-compat.cjs /tmp/npm-untar.cjs \
     && rm /tmp/patch-runtime-npm.mjs \
     && rm -rf /usr/local/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/undici \
     && cp -a /usr/local/lib/node_modules/undici /usr/local/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/undici \
@@ -43,7 +46,10 @@ RUN apk upgrade --no-cache \
     && printf '{"name":"fixture","version":"1.0.0"}\n' > /tmp/npm-fixture/package/package.json \
     && (cd /tmp/npm-fixture/package && npm pack --ignore-scripts --offline --pack-destination /tmp/npm-fixture) \
     && (cd /tmp/npm-fixture/install && npm install --ignore-scripts --offline --no-audit --no-fund /tmp/npm-fixture/fixture-1.0.0.tgz) \
+    && (cd /tmp/npm-fixture/install && npm ci --ignore-scripts --offline --no-audit --no-fund) \
     && test -f /tmp/npm-fixture/install/node_modules/fixture/package.json \
+    && node /tmp/verify-runtime-npm.mjs /usr/local/lib/node_modules/npm /tmp/npm-fixture \
+    && rm /tmp/verify-runtime-npm.mjs \
     && rm -rf /tmp/npm-fixture \
     && npm cache clean --force \
     && mkdir -p /workspace /home/node/.pi/agent \
