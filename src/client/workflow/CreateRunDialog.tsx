@@ -34,6 +34,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
   const [teams, setTeams] = useState<AgentTeam[]>([]);
   const [teamId, setTeamId] = useState("");
   const [teamSelectionRequired, setTeamSelectionRequired] = useState(false);
+  const [teamsLoading, setTeamsLoading] = useState(false);
   const selectedTeamId = useRef("");
   const submission = useRef<{ intent: string; key: string } | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
@@ -41,6 +42,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
 
   useEffect(() => {
     if (!open || !config?.realRunsAvailable) return;
+    setTeamsLoading(true);
     void api.templates().then((result) => setTemplates(result.templates)).catch(() => undefined);
     let disposed = false;
     void api.agentTeams().then((result) => {
@@ -55,7 +57,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
       if (disposed) return;
       setTeams([]);
       if (selectedTeamId.current) { selectedTeamId.current = ""; setTeamId(""); setTeamSelectionRequired(true); }
-    });
+    }).finally(() => { if (!disposed) setTeamsLoading(false); });
     void Promise.all([api.workspaces(), api.models()]).then(([workspaceResult, modelResult]) => {
       if (disposed) return;
       const active = workspaceResult.workspaces.filter((item) => item.status === "active");
@@ -98,7 +100,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
   };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submitting || teamSelectionRequired) return;
+    if (submitting || (mode === "real" && (teamSelectionRequired || teamsLoading))) return;
     setSubmitting(true);
     setError("");
     try {
@@ -155,14 +157,14 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
             </div>
           ) : (
             <>
-              <label>{t("createRun.workspace")}<select value={workspaceId} onChange={(event) => selectWorkspace(event.target.value)}>
+              <label>{t("createRun.workspace")}<select aria-label={t("createRun.workspace")} value={workspaceId} onChange={(event) => selectWorkspace(event.target.value)}>
                 {workspaces.map((workspace) => (
                   <option value={workspace.id} key={workspace.id}>
                     {workspace.name} · {workspace.git?.branch || "—"}{workspace.git?.dirty ? t("createRun.dirtySuffix") : ""}
                   </option>
                 ))}
               </select></label>
-              <label>{t("createRun.team")}<select value={teamSelectionRequired ? "__missing__" : teamId} onChange={(event) => { setTeamId(event.target.value); selectedTeamId.current = event.target.value; setTeamSelectionRequired(false); }}>
+              <label>{t("createRun.team")}<select aria-label={t("createRun.team")} value={teamSelectionRequired ? "__missing__" : teamId} onChange={(event) => { setTeamId(event.target.value); selectedTeamId.current = event.target.value; setTeamSelectionRequired(false); }}>
                 {teamSelectionRequired && <option value="__missing__" disabled>{locale === "en" ? "Team unavailable: choose again" : "原团队不可用，请重新选择"}</option>}
                 <option value="">{t("createRun.teamLegacy")}</option>
                 {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
@@ -193,13 +195,13 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
                   </select>
                 </label>
               )}
-              <label data-testid="legacy-run-role-model">{t("createRun.developerModel")}<select value={developerModelId} onChange={(event) => setDeveloperModelId(event.target.value)}>
+              <label data-testid="legacy-run-role-model">{t("createRun.developerModel")}<select aria-label={t("createRun.developerModel")} value={developerModelId} onChange={(event) => setDeveloperModelId(event.target.value)}>
                 {developerOptions.map((option) => (
                   <option value={option.id} key={option.id} disabled={!option.selectable}>{modelOptionText(option)}</option>
                 ))}
               </select></label>
               {developerUncovered && <div className="form-error">{t("createRun.modelRoleUncovered")}</div>}
-              <label data-testid="legacy-run-role-model">{t("createRun.reviewerModel")}<select value={reviewerModelId} onChange={(event) => setReviewerModelId(event.target.value)}>
+              <label data-testid="legacy-run-role-model">{t("createRun.reviewerModel")}<select aria-label={t("createRun.reviewerModel")} value={reviewerModelId} onChange={(event) => setReviewerModelId(event.target.value)}>
                 {reviewerOptions.map((option) => (
                   <option value={option.id} key={option.id} disabled={!option.selectable}>{modelOptionText(option)}</option>
                 ))}
@@ -259,7 +261,7 @@ export function CreateRunDialog({ open, onClose, onCreated, config, recentRuns, 
         {error && <div className="form-error">{error}</div>}
         <div className="modal-actions">
           <button type="button" className="button secondary" onClick={onClose}>{t("common.cancel")}</button>
-          <button type="submit" className="button primary" disabled={submitting || teamSelectionRequired || (mode === "real" && (!workspaceId || selectedDirty || (!teamId && (!developerUsable || !reviewerUsable))))}>
+          <button type="submit" className="button primary" disabled={submitting || (mode === "real" && (teamSelectionRequired || teamsLoading || !workspaceId || selectedDirty || (!teamId && (!developerUsable || !reviewerUsable))))}>
             {submitting ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />}{t(mode === "real" ? "createRun.submitReal" : "createRun.submitDemo")}
           </button>
         </div>

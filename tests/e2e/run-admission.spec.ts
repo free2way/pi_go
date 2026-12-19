@@ -37,13 +37,20 @@ test("Team outage preserves manual run selection and stable retry keys", async (
 
 test("removed Team requires an explicit replacement before submission", async ({ page }) => {
   let removed = false;
-  await page.route("**/api/teams", r => r.fulfill({ json: { teams: removed ? [] : [{ id: "team-fixture", name: "Fixture Team", profiles: [] }] } }));
+  let release: (() => void) | undefined;
+  await page.route("**/api/teams", async r => {
+    if (removed) await new Promise<void>(resolve => { release = resolve; });
+    return r.fulfill({ json: { teams: removed ? [] : [{ id: "team-fixture", name: "Fixture Team", profiles: [] }] } });
+  });
   await fixture(page);
   await open(page);
   await page.getByLabel("多 Agent 团队", { exact: true }).selectOption("team-fixture");
   await page.getByRole("button", { name: "取消", exact: true }).click();
   removed = true;
   await open(page);
+  await expect.poll(() => Boolean(release)).toBe(true);
+  await expect(page.getByRole("button", { name: "开始真实开发", exact: true })).toBeDisabled();
+  release!();
   await expect(page.getByLabel("多 Agent 团队", { exact: true })).toHaveValue("__missing__");
   await expect(page.getByRole("button", { name: "开始真实开发", exact: true })).toBeDisabled();
   await page.getByLabel("多 Agent 团队", { exact: true }).selectOption("");

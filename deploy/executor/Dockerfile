@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 TARGET=/out VERSION=29.9.0 ./scripts/build/binary
 FROM node:22.23.5-alpine3.24
 
 ARG CURL_VERSION=8.23.0-r0
-ARG EXPAT_VERSION=2.10.0-r0
+ARG EXPAT_VERSION=2.11.0-r0
 ARG OPENSSL_VERSION=3.5.10-r0
 
 RUN apk upgrade --no-cache \
