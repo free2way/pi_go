@@ -1,4 +1,4 @@
-ARG GO_VERSION=1.26.9
+ARG GO_VERSION=1.26.12
 
 FROM golang:${GO_VERSION}-alpine3.23 AS docker-cli-build
 
@@ -11,7 +11,7 @@ RUN git init \
   && git checkout --detach FETCH_HEAD
 RUN CGO_ENABLED=0 TARGET=/out VERSION=29.9.0 ./scripts/build/binary
 
-FROM node:22.23.5-alpine3.24
+FROM node:22.24.0-alpine3.24
 
 ARG CURL_VERSION=8.23.0-r0
 ARG EXPAT_VERSION=2.11.0-r0
