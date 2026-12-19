@@ -1,4 +1,4 @@
-import { readRun } from "../store.js";
+import { readRun, findRunByKey } from "../store.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import { buildStoryRunInput, STORY_STATUS_LABELS, type StoryDetail } from "../../shared/agile.js";
@@ -23,6 +23,7 @@ import type { planRemoteSyncGate } from "../scm-release-gate.js";
 import type { RunStoreLike } from "../store.js";
 import type { WorkspaceService } from "../workspaces.js";
 import { createRunSchema, type RealRunExtra, type RealRunResult } from "./create-run-schema.js";
+import { runRequestFingerprint, RunRequestConflict } from "../run-request.js";
 
 type AgileRoutes = Pick<AgileService,
   "listProjects" | "createProject" | "getProject" | "updateProject" | "deleteProject" |
@@ -228,7 +229,9 @@ export function registerAgileRoutes(app: FastifyInstance, deps: AgileRouteDepend
     } catch (error) {
       return agileErrorReply(reply, error);
     }
-    if (story.status !== "ready") {
+    const existingRequest = parsed.data.idempotencyKey
+      ? await findRunByKey(store, ownerKeysFor(request), parsed.data.idempotencyKey) : undefined;
+    if (story.status !== "ready" && !existingRequest) {
       return reply.code(409).send({ error: "只有「就绪」状态的故事可以提交为运行", code: "STORY_NOT_READY", status: story.status });
     }
     const workspaceId = parsed.data.workspaceId ?? story.workspaceId ?? undefined;
@@ -245,15 +248,24 @@ export function registerAgileRoutes(app: FastifyInstance, deps: AgileRouteDepend
 
     if (parsed.data.mode === "demo") {
       if (!demoMode) return reply.code(403).send({ error: "Demo mode is disabled" });
-      const run = baseDemoRun({ title: input.title, task: input.task, repository: "demo/agile-story" }, user.id);
+      const demoInput = { title: input.title, task: input.task, repository: "demo/agile-story", mode: "demo" as const, checks: input.checks, idempotencyKey: parsed.data.idempotencyKey };
+      const run = baseDemoRun(demoInput, user.id);
       run.storyId = story.id;
+      run.idempotencyKey = parsed.data.idempotencyKey;
+      run.requestFingerprint = runRequestFingerprint(demoInput, { storyId: story.id });
       // 运行时文案语言 (docs/24-i18n.md §9): the story run records the requester's locale.
       run.locale = requestLocale(request);
-      await store.createRun(run, { runId: run.id, round: 1, source: "system", type: "run.created", message: "已从用户故事创建演示任务", at: new Date().toISOString() });
-      void runDemo(store, run.id);
-      await agile.linkRun(story.id, run.id);
-      await agile.markStoryInProgress(story.id);
-      return reply.code(201).send({ run: await readRun(store, run.id, user.id), story: await agile.getStory(ownerKeysFor(request), story.id, isAdmin) });
+      const event = { runId: run.id, round: 1, source: "system" as const, type: "run.created", message: "已从用户故事创建演示任务", at: new Date().toISOString() };
+      try {
+        const admitted = store.admitRun ? await store.admitRun(run, event) : { run: await store.createRun(run, event), created: true };
+        if (admitted.created) void runDemo(store, run.id);
+        await agile.linkRun(story.id, admitted.run.id);
+        if (admitted.created) await agile.markStoryInProgress(story.id);
+        return reply.code(admitted.created ? 201 : 200).send({ run: await readRun(store, admitted.run.id, user.id), story: await agile.getStory(ownerKeysFor(request), story.id, isAdmin) });
+      } catch (error) {
+        if (error instanceof RunRequestConflict) return reply.code(409).send({ code: error.code, error: error.message });
+        throw error;
+      }
     }
 
     if (!workspaceId) return reply.code(422).send({ error: "真实运行需要指定工作区（故事或请求中的 workspaceId）", code: "STORY_WORKSPACE_REQUIRED" });
@@ -277,12 +289,15 @@ export function registerAgileRoutes(app: FastifyInstance, deps: AgileRouteDepend
       storyId: story.id,
     });
     if (result.run) {
+      if (result.run.storyId !== story.id || result.run.ownerId !== user.id) {
+        return reply.code(409).send({ code: "STORY_RUN_SOURCE_MISMATCH", error: "Run does not belong to this story submission" });
+      }
       await agile.linkRun(story.id, result.run.id);
-      if (result.ok) await agile.markStoryInProgress(story.id);
+      if (result.ok && result.created) await agile.markStoryInProgress(story.id);
       else await agile.reconcileRun(result.run.id);
     }
     if (!result.ok) return reply.code(result.status).send({ ...result.body, storyId: story.id });
-    return reply.code(201).send({ run: await readRun(store, result.run.id, user.id), story: await agile.getStory(ownerKeysFor(request), story.id, isAdmin) });
+    return reply.code(result.created ? 201 : 200).send({ run: await readRun(store, result.run.id, user.id), story: await agile.getStory(ownerKeysFor(request), story.id, isAdmin) });
   });
 
   app.get<{ Querystring: { projectId?: string } }>("/api/sprints", async (request, reply) => {

@@ -9,9 +9,9 @@ test("published runtime stages use the fixed Alpine base and refresh installed p
   const web = read("deploy/docker/Dockerfile.web");
   const executor = read("deploy/executor/Dockerfile");
 
-  assert.match(runtime, /^FROM node:22\.23\.5-alpine3\.24$/mu);
-  assert.match(web, /^FROM node:22\.23\.5-alpine3\.24 AS runtime$/mu);
-  assert.match(executor, /^FROM node:22\.23\.5-alpine3\.24$/mu);
+  assert.match(runtime, /^FROM node:22\.24\.0-alpine3\.24$/mu);
+  assert.match(web, /^FROM node:22\.24\.0-alpine3\.24 AS runtime$/mu);
+  assert.match(executor, /^FROM node:22\.24\.0-alpine3\.24$/mu);
   for (const dockerfile of [runtime, web, executor]) {
     assert.match(dockerfile, /apk upgrade --no-cache/u);
     assert.doesNotMatch(dockerfile, /bookworm/u);
@@ -49,7 +49,7 @@ test("runtime replaces affected Pi HTTP code and pins patched schema validation"
 test("every published runtime installs the official OpenSSL security backport", () => {
   for (const file of ["deploy/docker/Dockerfile", "deploy/docker/Dockerfile.web", "deploy/executor/Dockerfile"]) {
     const dockerfile = read(file);
-    assert.match(dockerfile, /^ARG OPENSSL_VERSION=3\.5\.9-r1$/mu);
+    assert.match(dockerfile, /^ARG OPENSSL_VERSION=3\.5\.10-r0$/mu);
     assert.match(dockerfile, /"libcrypto3@(?:curlfix|opensslfix)=\$\{OPENSSL_VERSION\}"/u);
     assert.match(dockerfile, /"libssl3@(?:curlfix|opensslfix)=\$\{OPENSSL_VERSION\}"/u);
   }

@@ -91,6 +91,7 @@ const runId = `run_pgcheck_${randomBytes(8).toString("hex")}`;
 const ownerId = `owner_pgcheck_${randomBytes(8).toString("hex")}`;
 const deliveryId = `del_pgcheck_${randomBytes(8).toString("hex")}`;
 const staleDeliveryId = `del_pgcheck_stale_${randomBytes(8).toString("hex")}`;
+const admissionIds = [];
 
 const results = [];
 function assert(name, condition, detail = "") {
@@ -142,6 +143,10 @@ async function readRow() {
 }
 
 async function cleanup() {
+  await pool.query("DELETE FROM jobs WHERE run_id = ANY($1)", [admissionIds]).catch(() => undefined);
+  await pool.query("DELETE FROM run_events WHERE run_id = ANY($1)", [admissionIds]).catch(() => undefined);
+  await pool.query("DELETE FROM run_requests WHERE owner_id = $1", [ownerId]).catch(() => undefined);
+  await pool.query("DELETE FROM runs WHERE id = ANY($1)", [admissionIds]).catch(() => undefined);
   const tables = [
     "run_events",
     "run_deliveries",
@@ -198,6 +203,66 @@ try {
   );
   const storeA = new PostgresRunStore(db);
   const storeB = new PostgresRunStore(db);
+
+  // Failure after reserving a request and writing its Run must roll everything
+  // back. A later request can safely retry, even if no dispatch notification ran.
+  const faultRun = { ...makeRun("queued", 0), id: `${runId}_fault`, idempotencyKey: "fault", requestFingerprint: "fault" };
+  admissionIds.push(faultRun.id);
+  const faultDb = { ...db, withTransaction: fn => db.withTransaction(tx => fn({ ...tx,
+    query: (sql, params) => {
+      if (/INSERT INTO jobs/i.test(sql)) throw new Error("admission fixture rollback");
+      return tx.query(sql, params);
+    },
+  })) };
+  let rolledBack = false;
+  const faultEvent = { runId: faultRun.id, round: 1, source: "system", type: "run.created", message: "rollback fixture", at: now() };
+  try { await new PostgresRunStore(faultDb).admitRun(faultRun, faultEvent); }
+  catch (error) { rolledBack = error.message === "admission fixture rollback"; }
+  const residue = await pool.query(`SELECT
+    (SELECT count(*) FROM runs WHERE id = $1) +
+    (SELECT count(*) FROM run_events WHERE run_id = $1) +
+    (SELECT count(*) FROM jobs WHERE run_id = $1) +
+    (SELECT count(*) FROM run_requests WHERE run_id = $1) AS count`, [faultRun.id]);
+  assert("job insert failure rolls back request, Run, event and job", rolledBack && Number(residue.rows[0].count) === 0);
+  const recovered = await storeA.admitRun(faultRun, faultEvent);
+  const polled = await storeB.leaseJobs({ workerId: "admission-recovery", capacity: 2, staleAfterMs: 60_000 });
+  const polledAgain = await storeA.leaseJobs({ workerId: "admission-peer", capacity: 2, staleAfterMs: 60_000 });
+  assert("committed admission survives missing dispatch and is polled exactly once", recovered.created &&
+    polled.length === 1 && polled[0].job.id === recovered.jobId && polledAgain.length === 0);
+  await pool.query("DELETE FROM jobs WHERE run_id = $1", [faultRun.id]);
+
+  const legacyRun = { ...makeRun("completed", 0), id: `${runId}_legacy`, title: "Legacy searchable", summary: "original\0evidence", idempotencyKey: "legacy", usageUnknownCalls: 2 };
+  admissionIds.push(legacyRun.id);
+  await storeA.createRun(legacyRun, { ...faultEvent, runId: legacyRun.id });
+  const legacyFound = await storeB.findRunByKey(ownerId, "legacy");
+  const legacyPage = await storeB.readRunPage(ownerId, { query: "searchable" }, { limit: 10 });
+  assert("legacy zero-character evidence remains readable and searchable on PostgreSQL", legacyFound?.summary === "original\0evidence" && legacyPage.runs.some(r => r.id === legacyRun.id));
+
+  // Competing Web caches must share one durable request, Run and initial job.
+  for (let round = 0; round < 20; round += 1) {
+    const key = `admission-${round}`;
+    const requests = Array.from({ length: 8 }, (_, index) => ({
+      ...makeRun("queued", 0), id: `${runId}_admit_${round}_${index}`,
+      idempotencyKey: key, requestFingerprint: `fingerprint-${round}`,
+    }));
+    admissionIds.push(...requests.map(r => r.id));
+    const responses = await Promise.all(requests.map((run, index) => (index % 2 ? storeA : storeB).admitRun(run, {
+      runId: run.id, round: 1, source: "system", type: "run.created", message: "admission fixture", at: now(),
+    })));
+    const ids = new Set(responses.map(r => r.run.id));
+    const winner = responses[0].run.id;
+    const jobs = (await pool.query("SELECT id FROM jobs WHERE run_id = $1", [winner])).rows;
+    assert(`admission round ${round + 1}: eight clients commit one Run/job`,
+      ids.size === 1 && responses.filter(r => r.created).length === 1 && jobs.length === 1);
+    let rejected = false;
+    try {
+      const changed = { ...requests[0], id: `${runId}_changed_${round}`, requestFingerprint: "different" };
+      await storeB.admitRun(changed, { runId: changed.id, round: 1, source: "system", type: "run.created", message: "conflict fixture", at: now() });
+    } catch (error) { rejected = error.code === "IDEMPOTENCY_CONFLICT"; }
+    assert(`admission round ${round + 1}: changed request refuses same key`, rejected);
+    // The following lease fixture claims all queued jobs, not just this Run.
+    await pool.query("DELETE FROM jobs WHERE run_id = $1", [winner]);
+  }
 
   // A fresh run starts in `reviewing` so `reviewing -> cancelled` is legal for A
   // and `cancelled -> reviewing` is an illegal transition for B's stale patch.

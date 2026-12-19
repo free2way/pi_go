@@ -18,7 +18,7 @@ export const OPERATIONAL_METRICS_SQL = `WITH usage AS (
     COALESCE(SUM(input_tokens::numeric + output_tokens + cache_read_tokens + cache_write_tokens), 0) AS tokens,
     COALESCE(SUM(estimated_cost), 0) AS cost FROM run_usage_role
 ), unknown_usage AS (
-  SELECT COALESCE(SUM(COALESCE((document_json::jsonb ->> 'usageUnknownCalls')::numeric, 0)), 0) AS calls FROM runs
+  SELECT COALESCE(SUM(usage_unknown_calls), 0) AS calls FROM runs
 )
 ${Object.entries(GROUPS).filter(([family]) => family !== "run_releases").map(([family, states]) => {
   const table = { jobs: "jobs", agents: "run_agents", runs: "runs", releases: "agile_releases" }[family];
@@ -26,9 +26,9 @@ ${Object.entries(GROUPS).filter(([family]) => family !== "run_releases").map(([f
   const allowed = states.filter(s => s !== "other").map(s => `'${s}'`).join(",");
   return `SELECT '${family}' AS family, CASE WHEN ${field} IN (${allowed}) THEN ${field} ELSE 'other' END AS bucket, COUNT(*)::text AS value FROM ${table} GROUP BY 2`;
 }).join("\nUNION ALL\n")}
-UNION ALL SELECT 'run_releases', CASE WHEN document_json::jsonb -> 'release' ->> 'status' IN ('publishing', 'triggered', 'succeeded', 'failed')
-  THEN document_json::jsonb -> 'release' ->> 'status' ELSE 'other' END, COUNT(*)::text
-  FROM runs WHERE jsonb_typeof(document_json::jsonb -> 'release') = 'object' GROUP BY 2
+UNION ALL SELECT 'run_releases', CASE WHEN release_status IN ('publishing', 'triggered', 'succeeded', 'failed')
+  THEN release_status ELSE 'other' END, COUNT(*)::text
+  FROM runs WHERE release_status IS NOT NULL GROUP BY 2
 UNION ALL SELECT 'queue', 'oldest_wait_seconds', COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (NOW() - MIN(created_at)::timestamptz))), 0)::text
   FROM jobs WHERE state = 'queued' AND attempts < 5
 UNION ALL SELECT 'usage', 'calls', calls::text FROM usage

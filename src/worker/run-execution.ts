@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { DevelopmentPlan, Finding, Run, RunState } from "../shared/types.js";
+import { clearModelCredentials, runModelForRole } from "../shared/run-roles.js";
 import { isCheckpointCurrent, stages, type CheckpointTracker, type StoredChecks, type StoredReview } from "./checkpoints.js";
 import { toRunUsage, type UsageTotals } from "./pi-events.js";
 import { readBudgetLimits } from "./budget.js";
@@ -10,6 +11,7 @@ import { sleep } from "./provider-retry.js";
 import type { ReviewResult } from "./review-protocol.js";
 import { convergenceStop } from "./review-convergence.js";
 import { PiInputTransportError } from "./pi-cli-input.js";
+import { UnknownAssigneeError } from "./orchestrator.js";
 import { blockingFindings, deferredFindings, deferredMessage, isDeferral, resolveReviewScope, shouldAcceptRound } from "./review-scope.js";
 import { SandboxUnavailableError } from "./sandbox.js";
 import { mergeFindings, repeatedSevereFindings, severeRepeatThreshold, unresolvedFeedback } from "./review-findings.js";
@@ -281,7 +283,7 @@ export async function executeJob(input: JobInput, controller: AbortController, a
       await executeRetryReview({ run, worktree, baseCommit, credentials: input.credentials, controller, usage, started, budget, sessions, checks: input.checks }, actions.performReview);
       return;
     }
-    await update(run, "developing", "developer", "agent.started", `${run.developer.model} 主 Agent 开始评估工作量`, { summary: "主 Agent 正在分析任务并决定是否拆分 Sub Agent" });
+    await update(run, "developing", "developer", "agent.started", `${runModelForRole(run, "planner").model} 主 Agent 开始评估工作量`, { summary: "主 Agent 正在分析任务并决定是否拆分 Sub Agent" });
 
     let feedback = input.resume || recovering ? unresolvedFeedback(run.findings) : "";
     let findings: Finding[] = input.resume || recovering ? [...(run.findings ?? [])] : [];
@@ -570,7 +572,7 @@ export async function executeJob(input: JobInput, controller: AbortController, a
     // AT-REL-006/007: classified provider and storage failures are parked for a
     // human (bounded retries already happened above); only unclassified errors
     // mark the run permanently failed.
-    const parked = sandboxUnavailable ? false : Boolean(inputTransport) || followup || recovering || (kind !== undefined && kind !== "unknown");
+    const parked = sandboxUnavailable ? false : error instanceof UnknownAssigneeError || Boolean(inputTransport) || followup || recovering || (kind !== undefined && kind !== "unknown");
     const state: RunState = cancelled ? "cancelled" : parked ? "needs_human" : "failed";
     const type = cancelled
       ? "run.cancelled"
@@ -637,8 +639,7 @@ export async function executeJob(input: JobInput, controller: AbortController, a
     } else if (input.jobId && !heartbeat.leaseLost()) {
       console.warn(`[jobs] keeping ${input.jobId} claimed so it can be retried after the store recovers`);
     }
-    input.credentials.developer = "";
-    input.credentials.reviewer = "";
+    clearModelCredentials(input.credentials);
     active.delete(run.id);
   }
 }

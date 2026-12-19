@@ -341,7 +341,7 @@ export function deriveStoryStatus(
   if (run.state === "needs_human") {
     return { status: "blocked", reason: reason ?? "运行需要人工处理" };
   }
-  if (run.acceptance) return { status: "done" };
+  if (run.state === "completed" && run.acceptance) return { status: "done" };
   if (manualReason) return { status: "blocked", reason: manualReason };
   if (run.state === "completed") return { status: "awaiting_acceptance" };
   if (run.state === "reviewing") return { status: "in_review" };

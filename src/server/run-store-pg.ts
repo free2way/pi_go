@@ -4,6 +4,8 @@ import { findingFingerprint } from "../shared/finding-fingerprint.js";
 import type { RunPageRequest } from "../shared/run-pagination.js";
 import { RunCache, runCacheCapacity } from "./run-cache.js";
 import { RunCatalog } from "./run-catalog-pg.js";
+import { admitPgRun } from "./run-admission-store.js";
+import { projectRunCatalog } from "./run-projection.js";
 import type { RunSearchFilter } from "./run-search.js";
 import type { Db } from "./db.js";
 import {
@@ -81,8 +83,6 @@ export class RunConflictError extends Error {
   }
 }
 
-export type EventListenerAlias = EventListener;
-
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -146,10 +146,11 @@ export class PostgresRunStore implements RunStoreLike {
     const snapshot: Run = { ...run };
     await this.db.withTransaction(async (tx) => {
       await tx.query(
-        `INSERT INTO runs (id, owner_id, state, mode, created_at, updated_at, last_seq, document_json)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (id) DO UPDATE SET state = $3, updated_at = $6, last_seq = $7, document_json = $8, revision = runs.revision + 1`,
-        [snapshot.id, snapshot.ownerId, snapshot.state, snapshot.mode, snapshot.createdAt, snapshot.updatedAt, snapshot.lastSeq ?? 0, JSON.stringify(snapshot)],
+        `INSERT INTO runs (id, owner_id, state, mode, created_at, updated_at, last_seq, document_json, team_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (id) DO UPDATE SET state = $3, updated_at = $6, last_seq = $7, document_json = $8,
+           team_id = $9, revision = runs.revision + 1`,
+        [snapshot.id, snapshot.ownerId, snapshot.state, snapshot.mode, snapshot.createdAt, snapshot.updatedAt, snapshot.lastSeq ?? 0, JSON.stringify(snapshot), snapshot.teamId ?? null],
       );
       await this.project(tx, snapshot);
     });
@@ -157,6 +158,10 @@ export class PostgresRunStore implements RunStoreLike {
     this.cache.set(snapshot.id, snapshot);
     await this.appendEvent(event);
     return this.cache.get(run.id) ?? snapshot;
+  }
+
+  admitRun(run: Run, event: Omit<RunEvent, "seq">) {
+    return admitPgRun(this.db, run, event, tx => new PostgresRunStore(tx).createRun(run, event));
   }
 
   /**
@@ -355,11 +360,12 @@ export class PostgresRunStore implements RunStoreLike {
   private async casWrite(tx: Db, id: string, revision: number, candidate: Run): Promise<Run> {
     const updated = await tx.query(
       `UPDATE runs
-         SET state = $2, updated_at = $3, document_json = $4, revision = revision + 1,
-             last_seq = CASE WHEN last_seq < $5 THEN $5 ELSE last_seq END
-       WHERE id = $1 AND revision = $6
+         SET state = $2, updated_at = $3, document_json = $4, team_id = $5,
+             revision = revision + 1,
+             last_seq = CASE WHEN last_seq < $6 THEN $6 ELSE last_seq END
+       WHERE id = $1 AND revision = $7
        RETURNING last_seq`,
-      [id, candidate.state, candidate.updatedAt, JSON.stringify(candidate), candidate.lastSeq ?? 0, revision],
+      [id, candidate.state, candidate.updatedAt, JSON.stringify(candidate), candidate.teamId ?? null, candidate.lastSeq ?? 0, revision],
     );
     if (updated.rows.length === 0) {
       throw new RunConflictError(id, `Run ${id} was modified concurrently; the stale write was rejected`);
@@ -368,11 +374,7 @@ export class PostgresRunStore implements RunStoreLike {
     return lastSeq === candidate.lastSeq ? candidate : { ...candidate, lastSeq };
   }
 
-  /**
-   * Appends one event with a monotonic per-run sequence. When `deliveryId` was
-   * already recorded the stored event is returned unchanged, so a duplicate
-   * internal delivery cannot double count state, usage or events (AT-REL-004).
-   */
+  /** Monotonic event sequence with deduplicated internal deliveries (AT-REL-004). */
   async appendEvent(event: Omit<RunEvent, "seq">, options: AppendEventOptions = {}) {
     if (options.deliveryId) {
       const existing = (await this.db.query(
@@ -602,7 +604,10 @@ export class PostgresRunStore implements RunStoreLike {
 
   /** Row counts per table for backup/restore verification (AT-REL-009). */
   async statistics() {
-    const tables = ["runs", "run_events", "run_agents", "run_checks", "run_findings", "run_artifacts", "run_usage_role", "run_checkpoints", "jobs"];
+    const tables = [
+      "runs", "run_events", "run_agents", "run_checks", "run_findings", "run_artifacts",
+      "run_usage_role", "run_checkpoints", "jobs", "agent_profiles", "agent_teams", "agent_team_members",
+    ];
     const counts: Record<string, number> = {};
     for (const table of tables) {
       const row = (await this.db.query(`SELECT COUNT(*) AS total FROM ${table}`)).rows[0];
@@ -660,9 +665,9 @@ export class PostgresRunStore implements RunStoreLike {
       const inserted = await this.db.withTransaction(async (tx) => {
         if ((await tx.query("SELECT id FROM runs WHERE id = $1", [record.id])).rows.length) return false;
         const write = await tx.query(
-          `INSERT INTO runs (id, owner_id, state, mode, created_at, updated_at, last_seq, document_json)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING RETURNING id`,
-          [record.id, record.ownerId, record.state, record.mode, record.createdAt, record.updatedAt, lastSeq, JSON.stringify(record)],
+          `INSERT INTO runs (id, owner_id, state, mode, created_at, updated_at, last_seq, document_json, team_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING RETURNING id`,
+          [record.id, record.ownerId, record.state, record.mode, record.createdAt, record.updatedAt, lastSeq, JSON.stringify(record), record.teamId ?? null],
         );
         if (write.rows.length === 0) return false;
         for (const event of events) {
@@ -703,6 +708,7 @@ export class PostgresRunStore implements RunStoreLike {
 
   /** Rewrites normalized metadata projections for one run inside a transaction. */
   private async project(tx: Db, run: Run) {
+    await projectRunCatalog(tx, run);
     await tx.query("DELETE FROM run_agents WHERE run_id = $1", [run.id]);
     for (const task of run.plan?.tasks ?? []) {
       await tx.query(

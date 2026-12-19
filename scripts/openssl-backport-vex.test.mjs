@@ -5,7 +5,7 @@ import { BACKPORT_POLICY as policy, createBackportVex, digest, fetchVendorFeed, 
 
 const imageId = `sha256:${"1".repeat(64)}`;
 const vendor = () => ({ distroversion: "edge", reponame: "main", urlprefix: "https://dl-cdn.alpinelinux.org/alpine",
-  packages: [{ pkg: { name: "openssl", secfixes: { [policy.fixedVersion]: [...policy.cves] } } }] });
+  packages: [{ pkg: { name: "openssl", secfixes: { [policy.vendorFixedVersion]: [...policy.cves] } } }] });
 const installed = () => Object.entries(policy.packages).map(([name, p]) => `P:${name}\nV:${p.version}\nA:${p.architecture}\no:${p.origin}\nC:${p.apkChecksum}\n`).join("\n");
 const snapshot = () => ({ architecture: "amd64", imageId, release: "3.24.4\n", installed: installed(), files: {} });
 const verified = () => ({ imageId, products: Object.keys(policy.packages).map(name => ({ "@id": `pkg:apk/alpine/${name}@${policy.fixedVersion}?arch=x86_64&distro=alpine-3.24.4&upstream=openssl` })) });
@@ -24,7 +24,7 @@ test("VEX contains only the four vendor-fixed CVEs and exact package products", 
 });
 
 for (const [label, mutate] of [
-  ["old package", s => { s.installed = s.installed.replaceAll("3.5.9-r1", "3.5.9-r0"); }],
+  ["old package", s => { s.installed = s.installed.replaceAll("3.5.10-r0", "3.5.9-r0"); }],
   ["unsupported architecture", s => { s.architecture = "arm64"; }],
   ["different distribution", s => { s.release = "3.23.4"; }],
   ["forged package origin", s => { s.installed = s.installed.replaceAll("o:openssl", "o:other"); }],
@@ -45,7 +45,7 @@ test("library checking compares content rather than trusting installed version m
 });
 
 for (const [label, mutate] of [
-  ["missing fix", f => { f.packages[0].pkg.secfixes[policy.fixedVersion].pop(); }],
+  ["missing fix", f => { f.packages[0].pkg.secfixes[policy.vendorFixedVersion].pop(); }],
   ["wrong repository", f => { f.reponame = "community"; }],
   ["wrong release", f => { f.distroversion = "v3.24"; }],
   ["wrong source", f => { f.urlprefix = "https://example.invalid"; }],
@@ -73,7 +73,7 @@ test("VEX refuses wildcard, missing, duplicate and old-version package products"
     v => { v.products[0]["@id"] = "pkg:apk/alpine/libcrypto3"; },
     v => { v.products.pop(); },
     v => { v.products[1] = v.products[0]; },
-    v => { v.products[0]["@id"] = v.products[0]["@id"].replace("3.5.9-r1", "3.5.9-r0"); },
+    v => { v.products[0]["@id"] = v.products[0]["@id"].replace("3.5.10-r0", "3.5.9-r0"); },
   ]) { const v = verified(); change(v); assert.throws(() => createBackportVex(v, JSON.stringify(vendor()))); }
 });
 

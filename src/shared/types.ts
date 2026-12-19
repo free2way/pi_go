@@ -146,6 +146,8 @@ export type WorkloadSize = "small" | "medium" | "large";
 
 export interface SubAgentTask {
   id: string;
+  /** Optional AgentProfile id. Omitted preserves the legacy role selection. */
+  assignee?: string;
   title: string;
   description: string;
   files: string[];
@@ -175,6 +177,10 @@ export interface Run {
   task: string;
   repository: string;
   workspaceId?: string;
+  /** P3: optional owner-scoped team selected for this run. Legacy runs omit it. */
+  teamId?: string;
+  /** Immutable role selections captured when a Team-backed run is admitted. */
+  agents?: Partial<Record<AgentProfileRole, RunAgentProfile>>;
   branch: string;
   mode: RunMode;
   state: RunState;
@@ -217,6 +223,7 @@ export interface Run {
   checkPassed?: boolean;
   /** GAP-01: idempotency key supplied at creation time. */
   idempotencyKey?: string;
+  requestFingerprint?: string;
   /** GAP-01: pinned base commit for reproducible diffs (AT-GIT-001). */
   baseSha?: string;
   /** GAP-01: acceptance criteria captured with the task. */
@@ -239,7 +246,7 @@ export interface Run {
     maxDurationSeconds: number;
   };
   /** GAP-01: credential fingerprint (sha256 prefix) per role at creation time. */
-  credentialVersions?: { developer?: string; reviewer?: string };
+  credentialVersions?: Partial<Record<ModelRole, string>>;
   /** GAP-01: workflow/prompt/plugin policy snapshot used for this run. */
   pipelineVersion?: string;
   /**
@@ -487,6 +494,8 @@ export interface CreateRunInput {
   task: string;
   repository: string;
   workspaceId?: string;
+  /** P3: optional owner-scoped team. Omitted preserves the legacy two-role flow. */
+  teamId?: string;
   mode: RunMode;
   checks?: string[];
   developerModel?: ModelSelection;
@@ -495,6 +504,36 @@ export interface CreateRunInput {
   idempotencyKey?: string;
   /** GAP-01: acceptance criteria captured with the task. */
   acceptanceCriteria?: string;
+}
+
+export type AgentProfileRole = "planner" | "developer" | "integrator" | "reviewer" | "custom";
+
+export interface RunAgentProfile {
+  id: string;
+  name: string;
+  role: AgentProfileRole;
+  provider: string;
+  model: string;
+}
+
+export interface AgentProfile {
+  id: string;
+  ownerId: string;
+  name: string;
+  role: AgentProfileRole;
+  provider: string;
+  model: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentTeam {
+  id: string;
+  ownerId: string;
+  name: string;
+  profiles: AgentProfile[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ConfigStatus {
@@ -610,7 +649,13 @@ export interface ProviderAvailability {
   capabilities?: Record<string, ProviderModelCapability> | null;
 }
 
-export type ModelRole = "developer" | "reviewer";
+export type ModelRole = AgentProfileRole;
+
+/** Worker payload: old runs require the pair; Team-backed runs may add roles. */
+export type ModelCredentials = Partial<Record<ModelRole, string>> & {
+  developer: string;
+  reviewer: string;
+};
 
 export interface ModelCatalogEntry {
   id: string;

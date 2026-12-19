@@ -23,7 +23,7 @@ export function validateVendorFeed(feed) {
   assert.equal(feed.urlprefix, "https://dl-cdn.alpinelinux.org/alpine");
   const origins = feed.packages.filter(p => p.pkg?.name === "openssl");
   assert.equal(origins.length, 1);
-  const fixed = origins[0].pkg.secfixes[BACKPORT_POLICY.fixedVersion];
+  const fixed = origins[0].pkg.secfixes[BACKPORT_POLICY.vendorFixedVersion ?? BACKPORT_POLICY.fixedVersion];
   assert.ok(Array.isArray(fixed));
   for (const cve of BACKPORT_POLICY.cves) assert.ok(fixed.includes(cve), "Vendor fix evidence is incomplete");
 }
